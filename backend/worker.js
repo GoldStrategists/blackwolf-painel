@@ -926,7 +926,8 @@ async function handleStripeWebhook(request, env, json, ctx) {
       event.type === 'customer.subscription.created') {
     const sub = event.data.object;
     const cust = sub.customer;
-    const periodEnd = sub.current_period_end || null;   // época (s) — fim do ciclo pago
+    const itemEnds = (sub.items?.data || []).map(item => item.current_period_end).filter(Number.isFinite);
+    const periodEnd = sub.current_period_end || (itemEnds.length ? Math.min(...itemEnds) : null);
     const status = sub.status;
 
     if (cust) {
@@ -1546,6 +1547,22 @@ async function handleReset(request, env, json) {
    Requer sessão de administrador. Retorna apenas clientes reais
    (role='client'), excluindo as contas de demonstração. */
 const DEMO_ACCOUNTS = ['demo.admin@blackwolfea.com', 'demo.cliente@blackwolfea.com', 'ea-test@blackwolfea.com'];
+function activityMonth() {
+  const today = new Date().toISOString().slice(0, 10);
+  return { today, start: today.slice(0, 7) + '-01' };
+}
+
+const MONTHLY_SIGNAL_DAYS = `SELECT substr(ts, 1, 10) AS day FROM balance_history
+  WHERE email = ? AND ts >= ? AND ts < ?
+  UNION
+  SELECT substr(last_seen, 1, 10) AS day FROM ea_status_acc
+  WHERE email = ? AND last_seen >= ? AND last_seen < ? AND last_error IS NULL`;
+
+function monthlySignalDays(env, email, month) {
+  const end = month.today + 'T24';
+  return env.DB.prepare(MONTHLY_SIGNAL_DAYS).bind(email, month.start, end, email, month.start, end);
+}
+
 async function handleAdminClients(request, env, json, url) {
   const email = await getSessionEmail(request, env);
   if (!email) return json({ error: 'unauthorized' }, 401);
@@ -1598,8 +1615,21 @@ async function handleAdminClients(request, env, json, url) {
      LIMIT ? OFFSET ?`
   ).bind(...binds, limit, offset).all();
 
-  const clients = (rows.results || [])
-    .map(r => ({
+  const month = activityMonth();
+  const includeActivity = url.searchParams.get('activity') === '1';
+  const listed = rows.results || [];
+  const activity = includeActivity && listed.length ? await env.DB.batch(listed.map(r =>
+    monthlySignalDays(env, r.email, month))) : [];
+  let paymentsByEmail = new Map();
+  if (includeActivity && listed.length) {
+    await ensurePaymentsTable(env);
+    const payments = await env.DB.prepare(`SELECT email, MAX(created_at) AS last_payment
+      FROM payments WHERE amount > 0 AND email IN (${listed.map(() => '?').join(',')})
+      GROUP BY email`).bind(...listed.map(r => r.email)).all();
+    paymentsByEmail = new Map((payments.results || []).map(p => [p.email, p.last_payment]));
+  }
+  const clients = listed
+    .map((r, i) => ({
       email: r.email,
       name: r.name,
       country: r.o_country || r.country,
@@ -1620,6 +1650,13 @@ async function handleAdminClients(request, env, json, url) {
       account_limit: effectiveAccountLimit(r),
       last_seen: r.last_seen || null,
       accounts_reporting: r.acc_online || 0,
+      ...(includeActivity ? {
+        signal_days: (activity[i]?.results || []).length,
+        observed_days: Math.max(0, Number(month.today.slice(-2)) -
+          (String(r.created_at || '').slice(0, 7) === month.today.slice(0, 7)
+            ? Number(String(r.created_at).slice(8, 10)) - 1 : 0)),
+        last_payment: paymentsByEmail.get(r.email) || null,
+      } : {}),
       onboarding: (r.age || r.o_country || r.marketing_opt_in) ? {
         age: r.age, experience: r.experience, goal: r.goal,
         selfProfile: r.self_profile, family: r.family, source: r.source,
@@ -1677,6 +1714,12 @@ async function handleAdminResults(request, env, json, url) {
     const bal = await env.DB.prepare("SELECT COALESCE(SUM(balance),0) AS bal FROM ea_status_acc WHERE email = ? AND balance IS NOT NULL").bind(t).first();
     const balance = bal ? +(+bal.bal).toFixed(2) : 0;
     const u = await env.DB.prepare('SELECT name, plan, license_key, license_status, mt5_accounts, monthly_amount, is_courtesy FROM users WHERE email = ?').bind(t).first();
+    if (!u) return json({ error: 'not_found' }, 404);
+    const [signalDays, recentTrades] = await env.DB.batch([
+      monthlySignalDays(env, t, activityMonth()),
+      env.DB.prepare(`SELECT close_time, account, symbol, ${NET} AS net
+        FROM trades WHERE email = ? ORDER BY ${DP} DESC, substr(close_time,11) DESC LIMIT 50`).bind(t)
+    ]);
     const canonicalAccounts = u && u.license_key
       ? await env.DB.prepare('SELECT account FROM license_accounts WHERE license_key = ? ORDER BY bound_at').bind(u.license_key).all() : { results: [] };
     const n = agg ? +agg.n : 0;
@@ -1689,7 +1732,9 @@ async function handleAdminResults(request, env, json, url) {
       currency: 'USD', balance, today, todayPct: (startDay > 0) ? +(today / startDay * 100).toFixed(2) : null,
       week: +(+(agg && agg.week || 0)).toFixed(2), month: +(+(agg && agg.month || 0)).toFixed(2), total: +(+(agg && agg.total || 0)).toFixed(2),
       trades: n, wins: agg ? +agg.wins : 0, losses: agg ? +agg.losses : 0, winRate: n ? +((agg.wins / n) * 100).toFixed(2) : 0,
-      maxDrawdown: +maxDD.toFixed(2), curve
+      maxDrawdown: +maxDD.toFixed(2), curve,
+      signal_days: (signalDays.results || []).map(r => r.day).sort(),
+      recent_trades: recentTrades.results || []
     });
   }
 

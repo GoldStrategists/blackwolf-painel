@@ -784,7 +784,20 @@ details.card.coll>summary::-webkit-details-marker{display:none}
 details.card.coll[open]>summary{margin-bottom:18px}
 .coll-chev{width:18px;height:18px;color:var(--t3);transition:transform .25s;margin-left:auto;flex-shrink:0}
 details.card.coll[open] .coll-chev{transform:rotate(180deg)}
-.set-grid .card:first-child{grid-column:1 / -1}
+.set-grid{align-items:start;max-width:960px;gap:12px}
+.set-grid .card{margin:0}
+.set-grid .set-profile{grid-column:1 / -1}
+.set-profile .set-photo-row{padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid var(--bord2)}
+.set-profile .set-avatar{width:56px;height:56px;font-size:1.15rem}
+.set-profile-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 18px}
+.set-profile-fields .set-field{margin:0}
+.set-grid .set-readonly{overflow-wrap:anywhere}
+.set-grid input:-webkit-autofill{-webkit-text-fill-color:var(--t1);box-shadow:0 0 0 1000px var(--bg2) inset}
+@media(max-width:600px){.set-profile-fields{grid-template-columns:1fr}}
+.set-grid details.card:not([open]) .card-head{margin-bottom:0}
+.set-grid .set-subscription{grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.set-grid .set-subscription .card-head{margin:0}
+.set-subscription-actions{display:flex;gap:8px;flex-wrap:wrap}
 @media(max-width:780px){.set-grid{grid-template-columns:1fr}}
 .set-photo-row{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
 .set-avatar{width:88px;height:88px;border-radius:22px;background:linear-gradient(135deg,var(--blue),#1a3f99);display:flex;align-items:center;justify-content:center;font-family:var(--fh);font-weight:700;font-size:1.8rem;color:#fff;flex-shrink:0;box-shadow:var(--shadow)}
@@ -2122,6 +2135,7 @@ function mapBackendClient(u){
   const online = !!(seenD && (Date.now()-seenD.getTime())<10*60000);
   return {
     name: esc(u.name || u.email), email: esc(u.email), plan: esc(u.plan || '—'), status: status, isCourtesy: !!u.is_courtesy,
+    signalDays: u.signal_days, observedDays: u.observed_days, lastPayment: u.last_payment,
     isAdmin: !!u.is_admin, online: online, accReporting: (u.accounts_reporting||0),
     mt5Accounts: Array.isArray(u.mt5_accounts)?u.mt5_accounts.map(String):[],
     rawEmail: String(u.email||''),
@@ -3532,9 +3546,17 @@ function renderSettings(){
     : `<div class="set-avatar ${VIEW_MODE==='admin'?'admin':''}" id="setAvatarPreview">${initials}</div>`;
   return pageHead(x.eyebrow,x.title,x.sub)+`
   <div class="set-grid">
-    <!-- PHOTO + IDENTITY -->
-    <div class="card rv">
-      <div class="card-head"><div class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>${x.photo}</div></div>
+    <!-- ASSINATURA -->
+    ${VIEW_MODE!=='admin'?`<div class="card rv set-subscription">
+      <div class="card-head"><div class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>${LANG==='pt'?'Assinatura':LANG==='en'?'Subscription':'Suscripción'}</div></div>
+      <div class="set-subscription-actions">
+        <button class="btn-primary" onclick="openBillingPortal(this)">${LANG==='pt'?'Alterar plano e ver faturas':LANG==='en'?'Change plan and view invoices':'Cambiar plan y ver facturas'}</button>
+        <button class="btn-ghost" onclick="openCancelFlow()">${LANG==='pt'?'Cancelar assinatura':LANG==='en'?'Cancel subscription':'Cancelar suscripción'}</button>
+      </div>
+    </div>`:''}
+
+    <section class="card rv set-profile" aria-labelledby="settingsProfileHeading">
+      <div class="card-head"><h2 class="card-title" id="settingsProfileHeading">${x.profile}</h2></div>
       <div class="set-photo-row">
         ${avatarInner}
         <div class="set-photo-actions">
@@ -3544,13 +3566,9 @@ function renderSettings(){
           <div class="set-hint">${x.photoHint}</div>
         </div>
       </div>
-    </div>
-
-    <!-- PROFILE INFO -->
-    <div class="card rv">
-      <div class="card-head"><div class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>${x.profile}</div></div>
+      <div class="set-profile-fields">
       <div class="set-field">
-        <label>${x.dispName}</label>
+        <label for="setDispName">${x.dispName}</label>
         <input type="text" class="set-input" id="setDispName" value="${dispName.replace(/"/g,'&quot;')}" maxlength="40">
         <div class="set-hint">${x.dispNameHint}</div>
       </div>
@@ -3560,12 +3578,12 @@ function renderSettings(){
         <div class="set-hint">${x.emailHint}</div>
       </div>
       <div class="set-field">
-        <label>${x.phone} <span style="color:var(--t4);font-weight:400">${x.optional}</span></label>
+        <label for="setPhone">${x.phone} <span style="color:var(--t4);font-weight:400">${x.optional}</span></label>
         <input type="tel" class="set-input" id="setPhone" value="${(ov.phone||'').replace(/"/g,'&quot;')}" placeholder="+55 (11) 99999-9999">
         <div class="set-hint">${x.phoneHint}</div>
       </div>
       <div class="set-field">
-        <label>${x.langPref}</label>
+        <label for="setLangPref">${x.langPref}</label>
         <select class="set-input" id="setLangPref" onchange="setLang(this.value)">
           <option value="pt" ${LANG==='pt'?'selected':''}>🇧🇷 Português</option>
           <option value="en" ${LANG==='en'?'selected':''}>🇺🇸 English</option>
@@ -3573,8 +3591,9 @@ function renderSettings(){
         </select>
         <div class="set-hint">${x.langHint}</div>
       </div>
-      <button class="btn-primary" style="margin-top:6px" onclick="settingsSaveProfile()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>${x.save}</button>
-    </div>
+      </div>
+      <button class="btn-primary" style="margin-top:16px" onclick="settingsSaveProfile()">${x.save}</button>
+    </section>
 
     <!-- OPTIONAL ADDITIONAL INFO -->
     <details class="card rv coll" style="grid-column:1 / -1">
@@ -3597,8 +3616,8 @@ function renderSettings(){
     </details>
 
     <!-- SECURITY -->
-    <div class="card rv">
-      <div class="card-head"><div class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>${x.security}</div></div>
+    <details class="card rv coll">
+      <summary class="card-head"><div class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>${x.security}</div><svg class="coll-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></summary>
       <div class="set-field">
         <label>${x.curPass}</label>
         <div class="set-password-wrap"><input type="password" class="set-input" id="setCurPass" placeholder="••••••••" autocomplete="current-password"><button type="button" class="set-password-toggle" onclick="toggleSettingsPassword('setCurPass',this)" aria-label="Mostrar senha" aria-pressed="false">👁</button></div>
@@ -3617,15 +3636,7 @@ function renderSettings(){
         <div class="set-password-wrap"><input type="password" class="set-input" id="setConfPass" placeholder="••••••••" autocomplete="new-password"><button type="button" class="set-password-toggle" onclick="toggleSettingsPassword('setConfPass',this)" aria-label="Mostrar senha" aria-pressed="false">👁</button></div>
       </div>
       <button class="btn-primary" style="margin-top:6px" onclick="settingsChangePass()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>${x.changePass}</button>
-    </div>
-
-    <!-- ASSINATURA -->
-    ${VIEW_MODE!=='admin'?`<div class="card rv">
-      <div class="card-head"><div class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>${LANG==='pt'?'Assinatura':LANG==='en'?'Subscription':'Suscripción'}</div></div>
-      <p style="color:var(--t3);font-size:.86rem;margin:0 0 14px">${LANG==='pt'?'Gerencie seu plano, forma de pagamento e faturas — ou cancele quando quiser, sem precisar de senha.':LANG==='en'?'Manage your plan, payment method and invoices — or cancel anytime, no password needed.':'Gestiona tu plan, método de pago y facturas — o cancela cuando quieras.'}</p>
-      <button class="btn-primary" style="width:100%;justify-content:center" onclick="openBillingPortal(this)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px"><path d="M20 12V8H6a2 2 0 0 1-2-2c0-1.1.9-2 2-2h12v4"/><path d="M4 6v12c0 1.1.9 2 2 2h14v-4"/><path d="M18 12a2 2 0 0 0-2 2c0 1.1.9 2 2 2h4v-4h-4z"/></svg>${LANG==='pt'?'Gerenciar assinatura':LANG==='en'?'Manage subscription':'Gestionar suscripción'}</button>
-      <button class="btn-ghost" style="width:100%;justify-content:center;margin-top:10px;color:var(--red-l);border-color:rgba(255,59,71,.28)" onclick="openCancelFlow()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>${LANG==='pt'?'Cancelar assinatura':LANG==='en'?'Cancel subscription':'Cancelar suscripción'}</button>
-    </div>`:''}
+    </details>
 
     <!-- PROFILE SURVEY (atualizar questionário) -->
     <details class="card rv coll">
@@ -3651,10 +3662,6 @@ function renderSettings(){
     </details>
   </div>
 
-  <div class="banner info rv" style="margin-top:4px">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-    <div class="banner-tx">${LANG==='pt'?'Seus dados de perfil ficam salvos na sua conta Black Wolf e acompanham você em qualquer aparelho ao entrar.':LANG==='en'?'Your profile details are saved to your Black Wolf account and follow you on any device when you sign in.':'Tus datos de perfil se guardan en tu cuenta Black Wolf y te acompañan en cualquier dispositivo al iniciar sesión.'}</div>
-  </div>
   `;
 }
 function _settingsErr(){
@@ -3808,12 +3815,26 @@ async function loadAdminClient(email){
   ADMIN_CLIENT_LOADING=true; if(CURRENT_PAGE==='admin-results')renderPage('admin-results');
   try{
     const r=await apiFetch('/api/admin/results?email='+encodeURIComponent(email));
-    if(r.ok){ ADMIN_CLIENT=await r.json(); } else { ADMIN_CLIENT={__err:true}; }
-  }catch(e){ if(String(e&&e.message)!=='session_expired') ADMIN_CLIENT={__err:true}; }
+    const result=r.ok?await r.json():{__err:true};
+    if(ADMIN_CLIENT_EMAIL!==email) return;
+    ADMIN_CLIENT=result;
+  }catch(e){
+    if(ADMIN_CLIENT_EMAIL!==email) return;
+    if(String(e&&e.message)!=='session_expired') ADMIN_CLIENT={__err:true};
+  }
   ADMIN_CLIENT_LOADING=false; if(CURRENT_PAGE==='admin-results')renderPage('admin-results');
 }
-function openAdminClient(email){ ADMIN_CLIENT_EMAIL=email; loadAdminClient(email); renderPage('admin-results'); }
-function closeAdminClient(){ ADMIN_CLIENT=null; ADMIN_CLIENT_EMAIL=null; renderPage('admin-results'); }
+let ADMIN_CLIENT_RETURN='admin-results';
+function openAdminClient(email, returnPage='admin-results'){
+  ADMIN_CLIENT_RETURN=returnPage;
+  loadAdminClient(email);
+  goPage('admin-results');
+}
+function closeAdminClient(){
+  ADMIN_CLIENT=null;
+  ADMIN_CLIENT_EMAIL=null;
+  goPage(ADMIN_CLIENT_RETURN);
+}
 async function saveAccountBonus(email,btn){
   if(SESSION&&SESSION.isDemo){ toast(LANG==='pt'?'(demo) salvaria as contas extras':'(demo) would save extra accounts','info'); return; }
   const inp=document.getElementById('accBonusInput'); if(!inp)return;
@@ -3976,6 +3997,17 @@ function renderAdminClientView(){
   const pctTxt = C.todayPct!=null ? `${(C.todayPct<0?'':'+')}${C.todayPct}%` : null;
   const empty=(C.trades===0);
   return head+`
+  ${C.signal_days?`<div class="card rv" style="margin-top:12px">
+    <div class="card-head"><div class="card-title">Dias com sinal do robô neste mês (UTC)</div></div>
+    <p>${C.signal_days.length?C.signal_days.map(day=>esc(day.slice(8))).join(', '):'Nenhum sinal registrado no mês.'}</p>
+  </div>`:''}
+  ${C.recent_trades?`<details class="card rv coll" style="margin-top:12px">
+    <summary class="card-head"><div class="card-title">Histórico · últimas 50 operações</div><svg class="coll-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></summary>
+    ${C.recent_trades.length?`<div class="tbl-wrap"><table class="tbl">
+      <thead><tr><th>Fechamento</th><th>Conta</th><th>Ativo</th><th>Resultado líquido</th></tr></thead>
+      <tbody>${C.recent_trades.map(tr=>`<tr><td>${esc(tr.close_time)}</td><td>${esc(tr.account)}</td><td>${esc(tr.symbol)}</td><td>${tr.net<0?'−':''}${resPlainMoney(tr.net)}</td></tr>`).join('')}</tbody>
+    </table></div>`:'<p>Nenhuma operação registrada.</p>'}
+  </details>`:''}
   <div class="card rv" style="margin-top:8px">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
       <div>
@@ -4989,7 +5021,7 @@ function clientSearchChange(){clientFilterChange();}
    assim centenas de alunos não viram uma coluna infinita no painel. */
 let CLIENT_LIST={items:null,total:0,page:0,limit:25,loading:false,search:'',status:'all',sort:'recent'};
 function clientListQuery(){
-  return `limit=${CLIENT_LIST.limit}&offset=${CLIENT_LIST.page*CLIENT_LIST.limit}&q=${encodeURIComponent(CLIENT_LIST.search)}&status=${encodeURIComponent(CLIENT_LIST.status==='all'?'':CLIENT_LIST.status)}&sort=${encodeURIComponent(CLIENT_LIST.sort)}`;
+  return `activity=1&limit=${CLIENT_LIST.limit}&offset=${CLIENT_LIST.page*CLIENT_LIST.limit}&q=${encodeURIComponent(CLIENT_LIST.search)}&status=${encodeURIComponent(CLIENT_LIST.status==='all'?'':CLIENT_LIST.status)}&sort=${encodeURIComponent(CLIENT_LIST.sort)}`;
 }
 async function loadAdminClientList(force){
   if(CLIENT_LIST.loading || (!force && CLIENT_LIST.items!==null)) return;
@@ -5028,7 +5060,7 @@ function renderAdminClients(){
   const rows=CLIENT_LIST.items||[], total=CLIENT_LIST.total;
   const active=clientListStatusCount('active')+clientListStatusCount('trial');
   const expiring=rows.filter(c=>c.status==='expired'||c.status==='revoked').length;
-  return pageHead('GESTÃO','Clientes',`${total} aluno${total===1?'':'s'} na base. Busca e paginação mantêm esta lista leve.`,`<button class="refresh-btn" onclick="CLIENT_LIST.items=null;loadAdminClientList(true)">Atualizar</button>`)+`
+  return pageHead('GESTÃO','Clientes',`${total} aluno${total===1?'':'s'} na base. Dias de uso do robô no mês atual (UTC).`,`<button class="refresh-btn" onclick="CLIENT_LIST.items=null;loadAdminClientList(true)">Atualizar</button>`)+`
     <div class="admin-stats compact-stats">
       <div class="astat rv"><div class="astat-label">BASE TOTAL</div><div class="astat-val blue" data-count="${total}">0</div></div>
       <div class="astat rv"><div class="astat-label">NESTA PÁGINA · ATIVOS</div><div class="astat-val pos" data-count="${active}">0</div></div>
@@ -5045,10 +5077,12 @@ function renderAdminClients(){
 function buildClientListTable(rows,total){
   if(!rows.length) return `<div class="card rv"><div class="empty"><div class="empty-t">Nenhum cliente encontrado</div><div class="empty-d">Ajuste a busca ou os filtros.</div></div></div>`;
   const start=CLIENT_LIST.page*CLIENT_LIST.limit+1, end=Math.min(total,start+rows.length-1), pages=Math.max(1,Math.ceil(total/CLIENT_LIST.limit));
-  return `<div class="card ops-table-card rv"><div class="ops-table-meta"><span>Mostrando ${start}–${end} de ${total}</span><span>25 por página</span></div><div class="tbl-wrap"><table class="tbl ops-table" style="min-width:900px"><thead><tr><th>Aluno</th><th>Plano</th><th>Acesso</th><th>Contas</th><th>Último sinal</th><th>Expira</th><th>Ações</th></tr></thead><tbody>${rows.map(c=>{
+  return `<div class="card ops-table-card rv"><div class="ops-table-meta"><span>Mostrando ${start}–${end} de ${total}</span><span>25 por página</span></div><div class="tbl-wrap"><table class="tbl ops-table" style="min-width:1060px"><thead><tr><th>Aluno</th><th>Plano</th><th>Acesso</th><th>Contas</th><th>Último sinal</th><th>Dias no mês</th><th>Último pagamento</th><th>Expira</th><th>Ações</th></tr></thead><tbody>${rows.map(c=>{
     const email=jsAttr(c.rawEmail||c.email), access=c.isCourtesy?'<span class="pill trial">Cortesia</span>':statusPill(c.status);
     const robot=c.online?'<span class="pill active">Online</span>':'<span style="color:var(--t3);font-size:.75rem">'+esc(c.seen||'—')+'</span>';
-    return `<tr><td><div class="tbl-name">${c.name}</div><div class="ops-sub">${c.email}${c.country&&c.country!=='—'?' · '+c.country:''}</div></td><td>${c.plan}</td><td>${access}</td><td class="mono">${c.accUsed||0}/${c.accLimit||1}</td><td>${robot}</td><td class="mono">${fmtExpires(c.expires)}</td><td><div class="ops-actions"><button class="mini-btn" onclick="openAdminClient('${email}')">Abrir</button><button class="mini-btn" onclick="contactClient('${email}')">E-mail</button></div></td></tr>`;
+    const usage=c.signalDays==null?'—':`${c.signalDays} com sinal · ${Math.max(0,c.observedDays-c.signalDays)} sem sinal`;
+    const paid=c.isCourtesy?'Cortesia':c.lastPayment?esc(c.lastPayment.slice(0,10)):'Sem registro';
+    return `<tr><td><div class="tbl-name">${c.name}</div><div class="ops-sub">${c.email}${c.country&&c.country!=='—'?' · '+c.country:''}</div></td><td>${c.plan}</td><td>${access}</td><td class="mono">${c.accUsed||0}/${c.accLimit||1}</td><td>${robot}</td><td>${usage}</td><td>${paid}</td><td class="mono">${fmtExpires(c.expires)}</td><td><div class="ops-actions"><button class="mini-btn" onclick="openAdminClient('${email}','admin-clients')">Histórico</button><button class="mini-btn" onclick="contactClient('${email}')">E-mail</button></div></td></tr>`;
   }).join('')}</tbody></table></div><div class="ops-pagination"><span>Página ${CLIENT_LIST.page+1} de ${pages}</span><div><button class="mini-btn" ${CLIENT_LIST.page===0?'disabled':''} onclick="clientListPage(${CLIENT_LIST.page-1})">Anterior</button><button class="mini-btn" ${CLIENT_LIST.page>=pages-1?'disabled':''} onclick="clientListPage(${CLIENT_LIST.page+1})">Próxima</button></div></div></div>`;
 }
 
