@@ -2006,15 +2006,18 @@ function fmtAgo(mins){
   if(mins<1440) return Math.floor(mins/60)+' h';
   return Math.floor(mins/1440)+' d';
 }
-// banner de status do robô (online/saldo) no topo do dashboard — UMA LINHA POR CONTA
-function eaStatusBanner(){
+let DASH_STATUS_EXPANDED=false;
+function eaStatusBanner(account){
   const all=(DATA.client&&DATA.client._eaStatusAll&&DATA.client._eaStatusAll.length)?DATA.client._eaStatusAll:(DATA.client&&DATA.client._eaStatus?[DATA.client._eaStatus]:[]);
-  if(!all.length) return '';
+  const statuses=account?all.filter(st=>String(st.account)===account):all;
+  if(!statuses.length) return '';
+  let onlineCount=0;
   const money=v=>v!=null?('$'+(+v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})):'—';
-  const rows=all.map(function(st){
+  const rows=statuses.map(function(st){
     let online=false, seenTxt='—', mins=null;
     const seen=parseEaDate(st.last_seen);
     if(seen){ mins=Math.floor((Date.now()-seen.getTime())/60000); online=mins<10; seenTxt=fmtDT(seen).slice(5,16); }
+    if(online)onlineCount++;
     const dot=online?'#22c55e':'#787F91';
     const label=online?(LANG==='pt'?'Robô online':LANG==='en'?'Robot online':'Robot en línea'):(LANG==='pt'?'Robô offline':LANG==='en'?'Robot offline':'Robot desconectado');
     // v28: erro antigo de robo que ja parou nao e erro — e robo desligado.
@@ -2035,6 +2038,18 @@ function eaStatusBanner(){
       <div style="font-size:.74rem;color:var(--t3);margin-left:auto">${LANG==='pt'?'Visto':LANG==='en'?'Seen':'Visto'}: ${seenTxt}</div>
     </div>`;
   }).join('<div style="height:1px;background:var(--bord);margin:11px 0"></div>');
+  if(statuses.length>4){
+    const offline=statuses.length-onlineCount;
+    const summary=LANG==='pt'?`Status dos robôs · ${onlineCount} online · ${offline} offline`
+      :LANG==='en'?`Robot status · ${onlineCount} online · ${offline} offline`
+      :`Estado de los robots · ${onlineCount} en línea · ${offline} desconectados`;
+    return `<details class="card rv coll" style="margin-bottom:14px" ${DASH_STATUS_EXPANDED?'open':''}
+      ontoggle="if(this.isConnected)DASH_STATUS_EXPANDED=this.open">
+      <summary class="card-head" style="margin:0"><div class="card-title">${summary}</div>
+      <svg class="coll-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></summary>
+      <div style="margin-top:14px;max-height:320px;overflow:auto">${rows}</div>
+    </details>`;
+  }
   return `<div class="card rv" style="margin-bottom:14px">${rows}</div>`;
 }
 // converte data do robô (MT5 "2026.06.30 14:00:00" ou ISO) para Date
@@ -2286,6 +2301,16 @@ function dashAccountSelector(D){
   if(!D.accounts||D.accounts.length<2) return '';
   const chip=function(val,lbl,on){ return `<button onclick="setDashAccount('${val}')" style="padding:8px 15px;border-radius:10px;border:1px solid ${on?'var(--blue)':'var(--bord)'};background:${on?'rgba(45,108,255,.14)':'transparent'};color:${on?'var(--blue-l)':'var(--t2)'};font-family:var(--fh);font-weight:${on?'700':'500'};font-size:.84rem;cursor:pointer;white-space:nowrap">${lbl}</button>`; };
   const live=(DATA.client&&DATA.client._eaStatus&&DATA.client._eaStatus.account)?String(DATA.client._eaStatus.account):null;
+  if(D.accounts.length>8){
+    const label=LANG==='pt'?'Conta':LANG==='en'?'Account':'Cuenta';
+    return `<div class="rv" style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+      <label for="dashAccount">${label}</label>
+      <select id="dashAccount" class="filter-sel" onchange="setDashAccount(this.value)">
+        <option value="__all__">${LANG==='pt'?'Todas as contas':LANG==='en'?'All accounts':'Todas las cuentas'}</option>
+        ${D.accounts.map(a=>`<option value="${esc(a)}" ${D.acc===a?'selected':''}>${esc(a)}${live===a?' •':''}</option>`).join('')}
+      </select>
+    </div>`;
+  }
   return `<div class="rv" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
     <span style="font-family:var(--fm);font-size:.68rem;letter-spacing:.08em;color:var(--t3);margin-right:2px">${LANG==='pt'?'CONTA':LANG==='en'?'ACCOUNT':'CUENTA'}</span>
     ${chip('__all__',(LANG==='pt'?'Geral':LANG==='en'?'Overall':'General'),!D.acc)}
@@ -2309,9 +2334,9 @@ function renderDashboard(){
     refreshBtn()
   )+`
   ${maintClientBanner()}
-  ${eaStatusBanner()}
   ${dashAccountSelector(D)}
   ${dashSummaryRow(D)}
+  ${eaStatusBanner(D.acc)}
   <div class="banner risk rv">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
     <div class="banner-tx">${t('risk_warning')}</div>
