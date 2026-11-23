@@ -154,6 +154,7 @@ export default {
       if (path === '/api/me' && request.method === 'GET')                return await handleMe(request, env, json);
       if (path === '/api/change-password' && request.method === 'POST')  return await handleChangePassword(request, env, json);
       if (path === '/api/profile' && request.method === 'POST')          return await handleProfile(request, env, json);
+      if (path === '/api/recovery-email' && ['GET', 'POST'].includes(request.method)) return await handleRecoveryEmail(request, env, json, ctx);
       if (path === '/api/onboarding' && request.method === 'POST')       return await handleOnboarding(request, env, json);
       if (path === '/api/forgot-password' && request.method === 'POST')  return await handleForgot(request, env, json, ctx);
       if (path === '/api/reset-password' && request.method === 'POST')   return await handleReset(request, env, json);
@@ -193,7 +194,7 @@ export default {
       if (path === '/api/reports' && request.method === 'GET')           return await handleReports(request, env, json, url);
       if (path === '/api/admin/license' && request.method === 'POST')     return await handleAdminLicense(request, env, json);
       if (path === '/api/admin/mt5-account' && request.method === 'POST') return await handleAdminMt5(request, env, json);
-      if (path === '/api/health')                                        return json({ ok: true, service: 'blackwolf-api-v51' });
+      if (path === '/api/health')                                        return json({ ok: true, service: 'blackwolf-api-v51', recovery_email: true });
       if (path === '/api/version')                                        return json({ ok: true, version: 'v51' });
 
       return json({ error: 'not_found' }, 404);
@@ -1502,18 +1503,91 @@ async function handleOnboarding(request, env, json) {
   }
   return json({ ok: true });
 }
+async function ensureRecoveryEmails(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS recovery_emails (
+    email TEXT PRIMARY KEY, verified_email TEXT, pending_email TEXT,
+    code_hash TEXT, expires_at INTEGER, password_salt TEXT
+  )`).run();
+}
+
+async function handleRecoveryEmail(request, env, json, ctx) {
+  const email = await getSessionEmail(request, env);
+  if (!email) return json({ error: 'unauthorized' }, 401);
+  await ensureRecoveryEmails(env);
+  const record = await env.DB.prepare('SELECT * FROM recovery_emails WHERE email=?').bind(email).first();
+  const state = row => ({
+    verified: row?.verified_email || null,
+    pending: row?.expires_at > Date.now() ? row.pending_email : null
+  });
+  if (request.method === 'GET') return json(state(record));
+  const { action, recovery_email, current_password, code } = await request.json();
+  if (await rateLimited(env, 'recovery_email:' + email, 12, 900)) return json({ error: 'rate_limited' }, 429);
+  const user = await env.DB.prepare('SELECT salt,password_hash FROM users WHERE email=?').bind(email).first();
+  if (!user) return json({ error: 'unauthorized' }, 401);
+  if (action === 'verify') {
+    const value = String(code || '').trim().toLowerCase();
+    if (!/^[0-9a-f]{12}$/.test(value)) return json({ error: 'invalid_code' }, 400);
+    const hash = bufToHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
+    const saved = await env.DB.prepare(`UPDATE recovery_emails
+      SET verified_email=pending_email,pending_email=NULL,code_hash=NULL,expires_at=NULL,password_salt=NULL
+      WHERE email=? AND code_hash=? AND expires_at>? AND password_salt=?
+      AND EXISTS (SELECT 1 FROM users WHERE email=? AND salt=?) RETURNING verified_email`)
+      .bind(email, hash, Date.now(), user.salt, email, user.salt).first();
+    if (!saved) return json({ error: 'invalid_code' }, 400);
+    const notice = sendMail(env, email, 'E-mail de recuperação atualizado — Black Wolf',
+      '<p>O e-mail de recuperação da sua conta Black Wolf foi confirmado. Se você não fez essa alteração, entre no painel e remova o endereço em Configurações ou fale com o suporte.</p>');
+    if (ctx?.waitUntil) ctx.waitUntil(notice);
+    return json(state(saved));
+  }
+  if (!['start','remove'].includes(action)) return json({ error: 'invalid_action' }, 400);
+  if (typeof current_password !== 'string' || !current_password || current_password.length > 1024 ||
+      !safeEqual(await pbkdf2(current_password, user.salt), user.password_hash)) return json({ error: 'wrong_current' }, 403);
+  if (action === 'remove') {
+    await env.DB.prepare('DELETE FROM recovery_emails WHERE email=? AND EXISTS (SELECT 1 FROM users WHERE email=? AND salt=?)')
+      .bind(email, email, user.salt).run();
+    return json(state(null));
+  }
+  const alternate = String(recovery_email || '').trim().toLowerCase();
+  if (alternate === email || alternate.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(alternate)) {
+    return json({ error: 'invalid_recovery_email' }, 400);
+  }
+  if (await rateLimited(env, 'recovery_send:' + email, 3, 900) ||
+      await rateLimited(env, 'recovery_destination:' + alternate, 6, 900)) return json({ error: 'rate_limited' }, 429);
+  const verificationCode = randomHex(6);
+  const hash = bufToHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verificationCode)));
+  const sent = await sendMail(env, alternate, 'Confirme seu e-mail de recuperação — Black Wolf',
+    `<p>Digite este código em Configurações no painel Black Wolf:</p><p><strong>${verificationCode}</strong></p><p>O código expira em 20 minutos. Se você não pediu essa confirmação, ignore a mensagem.</p>`);
+  if (!sent.ok) return json({ error: 'email_unavailable' }, 503);
+  const saved = await env.DB.prepare(`INSERT INTO recovery_emails (email,pending_email,code_hash,expires_at,password_salt)
+    SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM users WHERE email=? AND salt=?)
+    ON CONFLICT(email) DO UPDATE SET pending_email=excluded.pending_email,code_hash=excluded.code_hash,
+      expires_at=excluded.expires_at,password_salt=excluded.password_salt
+    RETURNING verified_email,pending_email,expires_at`)
+    .bind(email, alternate, hash, Date.now() + 20 * 60000, user.salt, email, user.salt).first();
+  if (!saved) return json({ error: 'wrong_current' }, 403);
+  return json(state(saved));
+}
+
 async function handleForgot(request, env, json, ctx) {
-  const { email } = await request.json();
+  const { email, use_recovery_email } = await request.json();
   const e = String(email || '').trim().toLowerCase();
   const generic = { ok: true };
-  if (!e) return json(generic);
+  if (!e || e.length > 254) return json(generic);
   // v23: anti e-mail bombing — no máx 1 e-mail / 15 min por endereço (e resposta
   // continua genérica, então não vaza se o rate limit bateu)
-  if (await rateLimited(env, 'forgot:' + e, 1, 900)) return json(generic);
-  const row = await env.DB.prepare('SELECT email, name FROM users WHERE email = ?').bind(e).first();
-  if (row) {
+  const alternate = use_recovery_email === true;
+  if (await rateLimited(env, 'forgot:' + e + ':' + alternate, 1, 900)) return json(generic);
+  if (!env.RESEND_API_KEY || !env.EMAIL_FROM) return json({ error: 'email_unavailable' }, 503);
+  const row = await env.DB.prepare('SELECT email, name, salt FROM users WHERE email = ?').bind(e).first();
+  let recipient = e;
+  if (alternate) {
+    await ensureRecoveryEmails(env);
+    const recovery = await env.DB.prepare('SELECT verified_email FROM recovery_emails WHERE email=?').bind(e).first();
+    recipient = recovery?.verified_email;
+  }
+  if (row && recipient) {
     const token = randomHex(32);
-    await env.SESSIONS.put('reset:' + token, e, { expirationTtl: 60 * 60 });
+    await env.SESSIONS.put('reset:' + token, JSON.stringify({ email: e, salt: row.salt, recovery: alternate ? recipient : null }), { expirationTtl: 60 * 60 });
     const panelUrl = env.PANEL_URL || 'https://painel.blackwolfea.com';
     const link = `${panelUrl}/?reset=${token}`;
     if (env.RESEND_API_KEY && env.EMAIL_FROM) {
@@ -1521,7 +1595,7 @@ async function handleForgot(request, env, json, ctx) {
       // v27: NÃO aguarda o envio (era um oráculo de timing: e-mail existente
       // demorava mais → dava pra enumerar clientes). waitUntil solta em segundo
       // plano; a resposta volta no mesmo tempo, exista o e-mail ou não.
-      const send = fetch('https://api.resend.com/emails',{method:'POST',headers:{'Authorization':'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({from:env.EMAIL_FROM,to:[e],subject:'Redefinir sua senha — Black Wolf',html})}).catch(()=>{});
+      const send = sendMail(env, recipient, 'Redefinir sua senha — Black Wolf', html);
       if (ctx && ctx.waitUntil) ctx.waitUntil(send);
     }
   }
@@ -1531,11 +1605,19 @@ async function handleReset(request, env, json) {
   const { token, new_password } = await request.json();
   if (!token || !new_password) return json({ error: 'missing_fields' }, 400);
   if (String(new_password).length < 8) return json({ error: 'weak_password' }, 400);
-  const email = await env.SESSIONS.get('reset:' + token);
-  if (!email) return json({ error: 'invalid_or_expired' }, 400);
+  const stored = await env.SESSIONS.get('reset:' + token);
+  if (!stored) return json({ error: 'invalid_or_expired' }, 400);
+  let reset = { email: stored };
+  if (stored.startsWith('{')) reset = JSON.parse(stored);
+  const email = reset.email;
   const salt = randomHex(16);
   const hash = await pbkdf2(new_password, salt);
-  await env.DB.prepare('UPDATE users SET password_hash=?,salt=? WHERE email=?').bind(hash,salt,email).run();
+  const recoveryGuard = reset.recovery
+    ? ' AND EXISTS (SELECT 1 FROM recovery_emails WHERE email=? AND verified_email=?)' : '';
+  const args = reset.recovery ? [email, reset.recovery] : [];
+  const updated = await env.DB.prepare('UPDATE users SET password_hash=?,salt=? WHERE email=? AND (? IS NULL OR salt=?)' + recoveryGuard)
+    .bind(hash, salt, email, reset.salt || null, reset.salt || null, ...args).run();
+  if (!updated.meta.changes) return json({ error: 'invalid_or_expired' }, 400);
   await env.SESSIONS.delete('reset:' + token);
   // v29: recuperação de conta revoga TODAS as sessões (o dono legítimo re-loga;
   // qualquer sessão de um invasor com token roubado é derrubada)

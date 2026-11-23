@@ -798,6 +798,9 @@ details.card.coll[open] .coll-chev{transform:rotate(180deg)}
 .set-grid .set-subscription{grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .set-grid .set-subscription .card-head{margin:0}
 .set-subscription-actions{display:flex;gap:8px;flex-wrap:wrap}
+.set-recovery-actions{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.set-recovery-form{margin-top:12px}
+.set-recovery-form .set-field{margin-bottom:12px}
 @media(max-width:780px){.set-grid{grid-template-columns:1fr}}
 .set-photo-row{display:flex;align-items:center;gap:22px;flex-wrap:wrap}
 .set-avatar{width:88px;height:88px;border-radius:22px;background:linear-gradient(135deg,var(--blue),#1a3f99);display:flex;align-items:center;justify-content:center;font-family:var(--fh);font-weight:700;font-size:1.8rem;color:#fff;flex-shrink:0;box-shadow:var(--shadow)}
@@ -1017,19 +1020,22 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-offse
         <span class="login-logo-tx">BLACK<span class="ac"> WOLF</span></span>
       </div>
       <h2 style="font-family:var(--fh);font-weight:700;font-size:1.25rem;text-align:center;margin-bottom:8px" data-i18n="forgot_title">Recuperar senha</h2>
-      <p class="login-sub" data-i18n="forgot_sub">Digite seu e-mail e enviaremos um link para redefinir sua senha.</p>
+      <p class="login-sub" id="forgotInstructions">Digite o e-mail que você usa para entrar no painel.</p>
       <div class="login-err" id="forgotErr">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
         <span data-i18n="forgot_err">Digite um e-mail válido.</span>
       </div>
       <div class="login-field">
-        <label data-i18n="login_email">E-mail</label>
+        <label for="forgotEmail" id="forgotAddressLabel">E-mail de login</label>
         <div class="login-input-wrap">
-          <input type="email" class="login-input" id="forgotEmail" placeholder="seu@email.com" autocomplete="email">
+          <input type="email" class="login-input" id="forgotEmail" placeholder="seu@email.com" autocomplete="email" onkeydown="if(event.key==='Enter')submitForgotPassword()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
         </div>
       </div>
-      <button class="login-btn" onclick="submitForgotPassword()" style="margin-top:6px">
+      <label class="login-check" id="forgotRecoveryOption" hidden style="display:none;margin-bottom:12px">
+        <input type="checkbox" id="forgotRecoveryEmail"><span id="forgotRecoveryLabel"></span>
+      </label>
+      <button class="login-btn" id="forgotSubmit" onclick="submitForgotPassword()" style="margin-top:6px">
         <span data-i18n="forgot_send">Enviar link de recuperação</span>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
       </button>
@@ -1465,6 +1471,17 @@ function openForgotPassword(){
   document.getElementById('forgotStep2').style.display='none';
   const pre=document.getElementById('loginEmail').value.trim();
   if(pre)document.getElementById('forgotEmail').value=pre;
+  document.getElementById('forgotRecoveryEmail').checked=false;
+  const option=document.getElementById('forgotRecoveryOption');
+  option.style.display='none';
+  const copy=recoveryCopy();
+  document.getElementById('forgotInstructions').textContent=copy.instructions;
+  document.getElementById('forgotAddressLabel').textContent=copy.loginEmail;
+  document.getElementById('forgotRecoveryLabel').textContent=copy.useBackup;
+  fetch(API+'/api/health').then(r=>r.json()).then(d=>{
+    if(d.recovery_email===true){ option.hidden=false; option.style.display=''; }
+  }).catch(()=>{});
+  document.getElementById('forgotEmail').focus();
 }
 function closeForgotPassword(){
   document.getElementById('forgotWrap').classList.add('hidden');
@@ -1474,13 +1491,22 @@ function closeForgotPassword(){
 async function submitForgotPassword(){
   const email=document.getElementById('forgotEmail').value.trim().toLowerCase();
   const err=document.getElementById('forgotErr');
-  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ err.classList.add('show'); setTimeout(()=>err.classList.remove('show'),3000); return; }
+  const submit=document.getElementById('forgotSubmit');
+  if(submit.disabled)return;
+  err.querySelector('span').textContent=t('forgot_err');
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ err.classList.add('show'); return; }
   err.classList.remove('show');
-  // Chama o back-end real — envia email de recuperação de verdade se Resend estiver configurada
-  try{ await fetch(API+'/api/forgot-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})}); }catch(e){}
-  const eem=esc(email); // nunca interpolar o e-mail digitado cru em innerHTML (DOM XSS)
-  const msg=LANG==='pt'?('Se houver uma conta associada a <b>'+eem+'</b>, enviamos um link de recuperação. Verifique sua caixa de entrada e spam.'):LANG==='en'?('If an account is associated with <b>'+eem+'</b>, we have sent a recovery link. Check your inbox and spam folder.'):('Si existe una cuenta asociada a <b>'+eem+'</b>, enviamos un enlace de recuperación. Revisa tu bandeja de entrada y spam.');
-  document.getElementById('forgotSentMsg').innerHTML=msg;
+  const use_recovery_email=document.getElementById('forgotRecoveryEmail').checked;
+  submit.disabled=true;
+  try{
+    const response=await fetch(API+'/api/forgot-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,use_recovery_email})});
+    if(!response.ok)throw new Error('send_failed');
+  }catch(e){
+    err.querySelector('span').textContent=recoveryCopy().error;
+    err.classList.add('show');
+    return;
+  }finally{ submit.disabled=false; }
+  document.getElementById('forgotSentMsg').textContent=use_recovery_email?recoveryCopy().resetBackup:recoveryCopy().resetPrimary;
   document.getElementById('forgotStep1').style.display='none';
   document.getElementById('forgotStep2').style.display='block';
 }
@@ -3638,6 +3664,11 @@ function renderSettings(){
       <button class="btn-primary" style="margin-top:6px" onclick="settingsChangePass()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>${x.changePass}</button>
     </details>
 
+    ${SESSION.isDemo?'':`<details class="card rv coll" id="recoverySettings" ontoggle="if(this.open)loadRecoveryEmail(this)">
+      <summary class="card-head"><div class="card-title">${recoveryCopy().title}</div><svg class="coll-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></summary>
+      <div data-recovery-body aria-live="polite"></div>
+    </details>`}
+
     <!-- PROFILE SURVEY (atualizar questionário) -->
     <details class="card rv coll">
       <summary class="card-head"><div class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>${LANG==='pt'?'Meu perfil de investidor':LANG==='en'?'My investor profile':'Mi perfil de inversor'}</div><svg class="coll-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></summary>
@@ -3663,6 +3694,103 @@ function renderSettings(){
   </div>
 
   `;
+}
+function recoveryCopy(){
+  return ({
+    pt:{
+      title:'E-mail de recuperação', intro:'Use outro endereço que você controla para recuperar sua senha se perder o acesso ao e-mail de login.',
+      confirmed:'Confirmado', pending:'Aguardando confirmação', add:'Enviar código', remove:'Remover endereço', code:'Código de confirmação',
+      verify:'Confirmar endereço', password:'Senha atual', useBackup:'Enviar para meu e-mail de recuperação confirmado',
+      loginEmail:'E-mail de login', instructions:'Digite o e-mail que você usa para entrar no painel.',
+      resetPrimary:'Se existir uma conta com esse e-mail de login, enviaremos um link para ele.',
+      resetBackup:'Se essa conta tiver um e-mail de recuperação confirmado, enviaremos o link para esse endereço.',
+      loading:'Carregando…', retry:'Tentar novamente', inactive:'Recurso temporariamente indisponível.',
+      error:'Não foi possível enviar agora. Tente novamente.', wrong_current:'A senha atual está incorreta.',
+      invalid_recovery_email:'Informe um endereço válido e diferente do e-mail de login.',
+      invalid_code:'Código inválido ou expirado. Se necessário, solicite outro.', rate_limited:'Aguarde alguns minutos e tente novamente.'
+    },
+    en:{
+      title:'Recovery email', intro:'Use another address you control to reset your password if you lose access to your sign-in email.',
+      confirmed:'Verified', pending:'Waiting for verification', add:'Send code', remove:'Remove address', code:'Verification code',
+      verify:'Verify address', password:'Current password', useBackup:'Send to my verified recovery email',
+      loginEmail:'Sign-in email', instructions:'Enter the email you use to sign in to the dashboard.',
+      resetPrimary:'If an account exists for this sign-in email, we’ll send a link to it.',
+      resetBackup:'If this account has a verified recovery email, we’ll send the link to that address.',
+      loading:'Loading…', retry:'Try again', inactive:'This feature is temporarily unavailable.',
+      error:'We couldn’t send your request. Try again.', wrong_current:'The current password is incorrect.',
+      invalid_recovery_email:'Enter a valid address different from your sign-in email.',
+      invalid_code:'Invalid or expired code. Request another if needed.', rate_limited:'Wait a few minutes and try again.'
+    },
+    es:{
+      title:'Correo de recuperación', intro:'Usa otro correo que controles para restablecer tu contraseña si pierdes acceso al correo de inicio de sesión.',
+      confirmed:'Verificado', pending:'Pendiente de verificación', add:'Enviar código', remove:'Eliminar correo', code:'Código de verificación',
+      verify:'Verificar correo', password:'Contraseña actual', useBackup:'Enviar a mi correo de recuperación verificado',
+      loginEmail:'Correo de inicio de sesión', instructions:'Ingresa el correo que usas para entrar al panel.',
+      resetPrimary:'Si existe una cuenta con este correo de inicio de sesión, le enviaremos un enlace.',
+      resetBackup:'Si la cuenta tiene un correo de recuperación verificado, enviaremos el enlace a esa dirección.',
+      loading:'Cargando…', retry:'Intentar de nuevo', inactive:'Función temporalmente no disponible.',
+      error:'No pudimos enviar la solicitud. Inténtalo de nuevo.', wrong_current:'La contraseña actual es incorrecta.',
+      invalid_recovery_email:'Ingresa un correo válido y distinto al correo de inicio de sesión.',
+      invalid_code:'Código no válido o vencido. Si hace falta, solicita otro.', rate_limited:'Espera unos minutos y vuelve a intentarlo.'
+    }
+  })[LANG];
+}
+function renderRecoveryEmail(body, state){
+  const x=recoveryCopy();
+  body.innerHTML=`<p class="set-hint">${x.intro}</p>
+    ${state.verified?`<p class="set-hint"><strong>${x.confirmed}</strong> · ${esc(state.verified)}</p>`:''}
+    ${state.pending?`<form class="set-recovery-form" onsubmit="submitRecoveryEmail(event,'verify')">
+      <p class="set-hint">${x.pending} · ${esc(state.pending)}</p>
+      <div class="set-field"><label for="recoveryCode">${x.code}</label>
+      <input class="set-input" id="recoveryCode" name="code" autocomplete="one-time-code" maxlength="12" pattern="[0-9A-Fa-f]{12}" required></div>
+      <button class="btn-primary" type="submit">${x.verify}</button>
+    </form>`:''}
+    <form class="set-recovery-form" onsubmit="submitRecoveryEmail(event,event.submitter?.value||'start')">
+      <div class="set-field"><label for="recoveryAddress">${x.title}</label>
+      <input class="set-input" id="recoveryAddress" name="recovery_email" type="email" autocomplete="off" maxlength="254" required></div>
+      <div class="set-field"><label for="recoveryPassword">${x.password}</label>
+      <input class="set-input" id="recoveryPassword" name="current_password" type="password" autocomplete="current-password" required></div>
+      <div class="set-recovery-actions"><button type="submit" value="start" class="btn-primary">${x.add}</button>
+      ${state.verified||state.pending?`<button type="submit" value="remove" formnovalidate class="btn-ghost">${x.remove}</button>`:''}</div>
+    </form><p class="set-hint" data-recovery-feedback role="status"></p>`;
+}
+async function loadRecoveryEmail(section){
+  const body=section.querySelector('[data-recovery-body]');
+  if(body.dataset.loaded)return;
+  body.dataset.loaded='true';
+  const x=recoveryCopy();
+  body.textContent=x.loading;
+  try{
+    const r=await apiFetch('/api/recovery-email');
+    if(!r.ok)throw new Error('unavailable');
+    renderRecoveryEmail(body,await r.json());
+  }catch(e){
+    delete body.dataset.loaded;
+    body.innerHTML=`<p class="set-hint">${x.inactive}</p>
+      <button class="btn-ghost" onclick="loadRecoveryEmail(this.closest('details'))">${x.retry}</button>`;
+  }
+}
+async function submitRecoveryEmail(event, action){
+  event.preventDefault();
+  const form=event.currentTarget, body=form.closest('[data-recovery-body]');
+  if(body.dataset.saving)return;
+  const feedback=body.querySelector('[data-recovery-feedback]'), x=recoveryCopy();
+  const payload={...Object.fromEntries(new FormData(form)),action};
+  body.dataset.saving='true';
+  feedback.textContent=x.loading;
+  try{
+    const r=await apiFetch('/api/recovery-email',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)
+    });
+    const result=await r.json();
+    if(!r.ok){ feedback.textContent=x[result.error]||x.error; return; }
+    renderRecoveryEmail(body,result);
+  }catch(e){ feedback.textContent=x.error; }
+  finally{
+    delete body.dataset.saving;
+    const password=form.elements.current_password;
+    if(password)password.value='';
+  }
 }
 function _settingsErr(){
   const L={pt:{errMatch:'As senhas não coincidem.',errLen:'A nova senha deve ter no mínimo 8 caracteres.',errCur:'Senha atual incorreta.',errEmail:'Digite um e-mail válido.',errPhoto:'Imagem muito grande (máx 2 MB).',saved:'Perfil atualizado!',passChanged:'Senha alterada com sucesso!'},
