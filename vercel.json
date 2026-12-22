@@ -1,6 +1,12 @@
 {
   "redirects": [
     {
+      "source": "/",
+      "has": [{ "type": "host", "value": "blackwolf-painel.vercel.app" }],
+      "destination": "https://painel.blackwolfea.com/",
+      "permanent": false
+    },
+    {
       "source": "/:path*",
       "has": [{ "type": "host", "value": "blackwolf-painel.vercel.app" }],
       "destination": "https://painel.blackwolfea.com/:path*",
