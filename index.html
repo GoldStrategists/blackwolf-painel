@@ -95,7 +95,9 @@ img{max-width:100%}
 .login-input-wrap:focus-within>svg{color:var(--blue)}
 .login-input::placeholder{color:var(--t4)}
 .login-eye{position:absolute;right:14px;top:50%;transform:translateY(-50%);width:19px;height:19px;color:var(--t3);cursor:pointer}
-.login-eye:hover{color:var(--t2)}
+.login-input-wrap>.login-eye{left:auto;right:14px;width:19px;height:19px;pointer-events:auto}
+.login-eye:hover,.login-eye[aria-pressed="true"]{color:var(--t2)}
+.login-err>svg{width:17px;height:17px;flex-shrink:0}
 .login-row{display:flex;align-items:center;justify-content:space-between;margin:20px 0 24px;font-size:.81rem}
 .login-check{display:flex;align-items:center;gap:8px;color:var(--t2);cursor:pointer;user-select:none}
 .login-check input{width:16px;height:16px;accent-color:var(--blue);cursor:pointer}
@@ -985,7 +987,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-offse
         <div class="login-input-wrap">
           <input type="password" class="login-input" id="loginPass" placeholder="••••••••" autocomplete="current-password">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <svg class="login-eye" id="loginEye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          <svg class="login-eye" id="loginEye" data-eye-for="loginPass" role="button" tabindex="0" aria-label="Mostrar senha" aria-pressed="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
         </div>
       </div>
       <div class="login-row">
@@ -1085,6 +1087,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-offse
         <label data-i18n="reset_new">Nova senha</label>
         <div class="login-input-wrap">
           <input type="password" class="login-input" id="resetPass" placeholder="••••••••" autocomplete="new-password" oninput="updateResetStrength(this.value)">
+          <svg class="login-eye" data-eye-for="resetPass" role="button" tabindex="0" aria-label="Mostrar senha" aria-pressed="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
         </div>
         <div class="pass-strength" id="resetStrength" style="display:none">
           <div class="pass-bars"><span></span><span></span><span></span><span></span></div>
@@ -1095,6 +1098,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--blue);outline-offse
         <label data-i18n="reset_confirm">Confirmar nova senha</label>
         <div class="login-input-wrap">
           <input type="password" class="login-input" id="resetPass2" placeholder="••••••••" autocomplete="new-password">
+          <svg class="login-eye" data-eye-for="resetPass2" role="button" tabindex="0" aria-label="Mostrar senha" aria-pressed="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
         </div>
       </div>
       <button class="login-btn" onclick="submitResetPassword()" style="margin-top:6px">
@@ -1514,9 +1518,16 @@ function fillLogin(email,pass){
   document.getElementById('loginEmail').value=email;
   document.getElementById('loginPass').value=pass;
 }
-document.getElementById('loginEye').addEventListener('click',function(){
-  const p=document.getElementById('loginPass');
-  p.type = p.type==='password'?'text':'password';
+document.querySelectorAll('[data-eye-for]').forEach(function(eye){
+  const toggle=function(){
+    const p=document.getElementById(eye.dataset.eyeFor);
+    const show=p.type==='password';
+    p.type=show?'text':'password';
+    eye.setAttribute('aria-pressed',String(show));
+    eye.setAttribute('aria-label',show?'Ocultar senha':'Mostrar senha');
+  };
+  eye.addEventListener('click',toggle);
+  eye.addEventListener('keydown',function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); toggle(); } });
 });
 const loginForm=document.getElementById('loginForm'), loginErr=document.getElementById('loginErr');
 loginForm.addEventListener('submit',async e=>{

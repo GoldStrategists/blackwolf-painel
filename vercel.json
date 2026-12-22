@@ -1,4 +1,12 @@
 {
+  "redirects": [
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "blackwolf-painel.vercel.app" }],
+      "destination": "https://painel.blackwolfea.com/:path*",
+      "permanent": false
+    }
+  ],
   "rewrites": [
     {
       "source": "/atualizacao-robot-310",
